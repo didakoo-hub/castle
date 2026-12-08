@@ -1,0 +1,21 @@
+Castle didakoo - Privacy notice
+
+No sign-up, no cookies, no analytics. The game keeps in your browser only what it needs to work:
+the game in progress on each grid.
+
+Game links:
+A game link holds the day or the seed of a game and its moves, nothing about you.
+
+Minting:
+Lands minted with MetaMask are recorded on Polygon: wallet address, grid, moves and time of the
+mint are public and permanent, and cannot be deleted.
+
+Third-party services:
+To work, the game contacts services that can see your public IP address:
+- blockchain providers: Tenderly, thirdweb, dRPC, PublicNode; as in any blockchain app, they
+  receive the game's requests, including the address of the wallet you mint with (MetaMask);
+- the host serving this page.
+MetaMask, if you use it, has its own privacy policy.
+
+Contact:
+info@didakoo.com

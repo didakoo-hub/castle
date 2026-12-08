@@ -1,0 +1,81 @@
+@font-face {
+    font-family: "Departure Mono";
+    src: url("./assets/DepartureMono-Regular.woff2") format("woff2");
+    font-display: block;
+}
+
+html,
+body,
+#app {
+    margin: 0;
+    height: 100%;
+    background: #05060f;
+    color: #e8e9ff;
+    font-family: "Departure Mono", monospace;
+    -webkit-font-smoothing: none;
+    overflow: hidden;
+}
+
+.dots .point {
+    animation: calc(var(--heartbeat, 0.2s) * 4) steps(1, end) infinite;
+}
+
+.dots .point:nth-child(1) {
+    animation-name: point1;
+}
+
+.dots .point:nth-child(2) {
+    animation-name: point2;
+}
+
+.dots .point:nth-child(3) {
+    animation-name: point3;
+}
+
+@keyframes point1 {
+    0% {
+        opacity: 1;
+    }
+    25% {
+        opacity: 0;
+    }
+    50% {
+        opacity: 1;
+    }
+    100% {
+        opacity: 1;
+    }
+}
+
+@keyframes point2 {
+    0% {
+        opacity: 1;
+    }
+    25% {
+        opacity: 0;
+    }
+    75% {
+        opacity: 1;
+    }
+    100% {
+        opacity: 1;
+    }
+}
+
+@keyframes point3 {
+    0% {
+        opacity: 1;
+    }
+    25% {
+        opacity: 0;
+    }
+    100% {
+        opacity: 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dots .point {
+        animation: none;
+    }
+}

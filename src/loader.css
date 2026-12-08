@@ -1,0 +1,54 @@
+html,
+body,
+#app {
+    margin: 0;
+    height: 100%;
+    background: #05060f;
+}
+
+.loader {
+    --text: 11px;
+
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1em;
+    height: 100%;
+    color: #ffffff;
+    font-size: var(--text);
+    line-height: 1.4;
+    white-space: nowrap;
+    animation: loader-reveal 0s 0.25s both;
+}
+
+@keyframes loader-reveal {
+    from {
+        visibility: hidden;
+    }
+    to {
+        visibility: visible;
+    }
+}
+
+.loader svg {
+    width: calc(64 * var(--text) / 11);
+    height: calc(64 * var(--text) / 11);
+}
+
+.loader p {
+    margin: 0;
+}
+
+@media (min-resolution: 2dppx) and (min-width: 1100px),
+    (min-resolution: 2dppx) and (min-width: 640px) and (orientation: portrait) {
+    .loader {
+        --text: 16.5px;
+    }
+}
+
+@media (max-resolution: 1.99dppx) and (min-width: 1280px) {
+    .loader {
+        --text: 22px;
+    }
+}

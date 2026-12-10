@@ -1233,11 +1233,12 @@ watch(
     () => nextTick(fitGameLink),
     { flush: "post" },
 );
+const pageSize = new ResizeObserver(() => fitGameLink());
 onMounted(() => {
-    window.addEventListener("resize", fitGameLink);
+    pageSize.observe(pageElement.value);
     fitGameLink();
 });
-onBeforeUnmount(() => window.removeEventListener("resize", fitGameLink));
+onBeforeUnmount(() => pageSize.disconnect());
 
 function onCellFocus(event, index) {
     cursor.value = event.target.matches(":focus-visible") ? index : null;
@@ -1246,6 +1247,27 @@ function onCellFocus(event, index) {
 function onButtonFocus(event) {
     focusedButton.value = event.target.matches(":focus-visible") ? event.target : null;
 }
+
+const HOVER_TARGETS = ".control, .mint-land, .game-link";
+const pointing = shallowRef(false);
+
+function onPointerMove(event) {
+    if (event.pointerType === "touch") {
+        return;
+    }
+    pointing.value = true;
+    const button = event.target.closest(HOVER_TARGETS);
+    if (button && (button !== document.activeElement || focusedButton.value !== null)) {
+        button.focus({ preventScroll: true });
+        focusedButton.value = null;
+    }
+}
+
+watch([focusedButton, cursor], ([button, cell]) => {
+    if (button !== null || cell !== null) {
+        pointing.value = false;
+    }
+});
 
 function onCellKey(event, index) {
     event.preventDefault();
@@ -1261,7 +1283,7 @@ function onCellKey(event, index) {
 </script>
 
 <template>
-    <main ref="page" class="page">
+    <main ref="page" class="page" :class="{ pointing }" @pointermove="onPointerMove">
         <div v-if="start || starting || linkPrompt" class="start">
             <div v-if="linkPrompt?.played && !starting" class="mini-grid" aria-hidden="true">
                 <div v-for="(code, index) in linkPrompt.played.grid" :key="index" class="mini-cell">
@@ -1672,7 +1694,7 @@ function onCellKey(event, index) {
 }
 
 .mini-grid {
-    --mini-cell: min(40vh / v-bind(rows), (100vw - 2 * var(--pad)) / (1.5 * v-bind(cols)));
+    --mini-cell: min(40svh / v-bind(rows), (100vw - 2 * var(--pad)) / (1.5 * v-bind(cols)));
 
     display: grid;
     grid-template-columns: repeat(v-bind(cols), var(--mini-cell));
@@ -1742,7 +1764,7 @@ function onCellKey(event, index) {
     transition: opacity 0.15s;
 }
 
-.mint-land:hover {
+.page.pointing .mint-land:hover {
     opacity: 1;
 }
 
@@ -1767,7 +1789,7 @@ function onCellKey(event, index) {
     transition: opacity 0.15s;
 }
 
-.control:hover {
+.page.pointing .control:hover {
     opacity: 1;
 }
 
@@ -1817,7 +1839,7 @@ function onCellKey(event, index) {
 
 .board {
     --line: 0.1px solid v-bind(lineColor);
-    --cell: min(80vh / v-bind(rows), (100vw - 2 * var(--pad)) / v-bind(cols));
+    --cell: min(80svh / v-bind(rows), (100vw - 2 * var(--pad)) / v-bind(cols));
 
     display: flex;
     align-items: center;
@@ -1827,7 +1849,7 @@ function onCellKey(event, index) {
 .board.with-side-cell {
     --label-room: calc(12 * var(--text));
     --cell: min(
-        80vh / v-bind(rows),
+        80svh / v-bind(rows),
         (100vw - 2 * var(--pad) - 2 * var(--label-room)) / (v-bind(cols) + 2)
     );
 
@@ -1863,7 +1885,7 @@ function onCellKey(event, index) {
     transition: opacity 0.15s;
 }
 
-.game-link:hover {
+.page.pointing .game-link:hover {
     opacity: 1;
 }
 
@@ -1884,10 +1906,29 @@ function onCellKey(event, index) {
 
 @media (orientation: portrait) {
     .board.with-side-cell {
-        --cell: min(80vh / (v-bind(rows) + 1.5), (100vw - 2 * var(--pad)) / v-bind(cols));
+        --below: calc(5.9 * var(--text) + 2.8 * var(--link-text) + 1.4 * 11px);
+        --room: calc(100svh - var(--below) - var(--pad));
+        --cell: min(
+            var(--room) / (v-bind(rows) + 1.5),
+            (var(--room) - 3.1 * var(--text)) / (v-bind(rows) + 1.5 - 0.12 - 0.76 * 8.5 / 16),
+            (var(--room) - (1.9 * v-bind(labelLines) + 3.9) * var(--text)) / v-bind(rows),
+            (100vw - 2 * var(--pad)) / v-bind(cols)
+        );
+        --above: calc(
+            var(--pad) +
+                max(
+                    0px,
+                    3.1 * var(--text) - var(--cell) * (0.12 + 0.76 * 8.5 / 16),
+                    (1.9 * v-bind(labelLines) + 3.9) * var(--text) - 1.5 * var(--cell)
+                )
+        );
 
         position: relative;
-        top: calc((100vh - var(--cell) * (v-bind(rows) + 1.5)) / -6);
+        top: calc(
+            var(--above) +
+                (100svh - var(--above) - var(--below) - var(--cell) * (v-bind(rows) + 1.5)) / 3 -
+                (100svh - var(--cell) * (v-bind(rows) + 1.5)) / 2
+        );
         flex-direction: column;
         align-items: center;
         gap: calc(var(--cell) / 2);
@@ -1904,6 +1945,7 @@ function onCellKey(event, index) {
         display: flex;
         align-items: flex-start;
         gap: calc(var(--cell) * 0.05);
+        height: var(--cell);
         margin-top: 0;
     }
 
@@ -1914,8 +1956,12 @@ function onCellKey(event, index) {
 
     .game-link {
         top: calc(100% + 2 * var(--text));
-        left: 0;
-        width: 100%;
+        left: calc(var(--text) - (100vw - var(--cell) * v-bind(cols)) / 2);
+        width: calc(100vw - 2 * var(--text));
+    }
+
+    .game-link.focused::before {
+        margin-right: 0.25em;
     }
 }
 

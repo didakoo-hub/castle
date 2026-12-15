@@ -52,6 +52,12 @@ export const scoreOf = (grid) => grid.reduce((total, code) => total + POINTS[cod
 
 export const isMonster = (code) => code >= MONSTER && code <= GIANT_MONSTER;
 
+export const isDark = (code) => code === DARK_TOWER || code === DARK_CITADEL;
+
+export const MAX_TURNS = 2800;
+
+export const isOver = (grid, turns) => turns >= MAX_TURNS || !grid.includes(EMPTY);
+
 const mergedOf = (code) =>
     (code >= SMALL_BUSH && code < TEMPLE) || (code >= MONSTER && code < DARK_CITADEL)
         ? code + 1
@@ -62,19 +68,18 @@ const mergeSize = (code) => (code === DARK_TOWER ? 4 : isMonster(code) ? 2 : 3);
 const sweptBy = (made, code) =>
     made === DARK_CITADEL && (isMonster(code) || (code >= SMALL_BUSH && code <= SMALL_CASTLE));
 
-const bans = (code, piece) =>
-    code === DARK_CITADEL && (piece === MONSTER || piece === SMALL_BUSH || piece === MEDIUM_BUSH);
+const riseOf = (grid) =>
+    Math.max(0, ...grid.filter((code) => code <= TEMPLE).map((code) => code - MEDIUM_HOUSE));
+
+function itemOf({ code, rises }, grid) {
+    if (isMonster(code)) {
+        return code;
+    }
+    const lowest = grid.includes(DARK_CITADEL) ? TREE : SMALL_BUSH;
+    return Math.max(lowest, rises ? code + riseOf(grid) : code);
+}
 
 const grownAlone = (code) => (code === MONSTER ? BIG_MONSTER : EMPTY);
-
-const BREAKS_UP_TO = {
-    [MONSTER]: SMALL_HOUSE,
-    [BIG_MONSTER]: MEDIUM_HOUSE,
-    [GIANT_MONSTER]: TOWER,
-};
-
-const sturdyFor = (monster, code) =>
-    (code > BREAKS_UP_TO[monster] && code <= TEMPLE) || code >= DARK_TOWER;
 
 function pairedOf(still, coming) {
     if (still === coming) {
@@ -100,14 +105,17 @@ const SETUP = [
         ],
     },
 ];
-const piecesWithMonster = (monster) => [
-    { code: SMALL_BUSH, weight: 670 - monster },
-    { code: MEDIUM_BUSH, weight: 220 },
-    { code: TREE, weight: 110 },
-    { code: MONSTER, weight: monster },
+const PIECES = [
+    { code: SMALL_BUSH, weight: 462, rises: true },
+    { code: MEDIUM_BUSH, weight: 154, rises: true },
+    { code: TREE, weight: 77, rises: true },
+    { code: SMALL_BUSH, weight: 198 },
+    { code: MEDIUM_BUSH, weight: 66 },
+    { code: TREE, weight: 33 },
+    { code: MONSTER, weight: 10 },
 ];
-export const GAME_6X7 = { cols: 6, rows: 7, pieces: piecesWithMonster(30), setup: SETUP };
-export const GAME_5X6 = { cols: 5, rows: 6, pieces: piecesWithMonster(3), setup: SETUP };
+export const GAME_6X7 = { cols: 6, rows: 7, pieces: PIECES, setup: SETUP };
+export const GAME_5X6 = { cols: 5, rows: 6, pieces: PIECES, setup: SETUP };
 
 export function startGrid(game, seed) {
     const grid = Array(game.cols * game.rows).fill(EMPTY);
@@ -132,13 +140,10 @@ export function startGrid(game, seed) {
 }
 
 export function pieceAt(game, seed, turn, grid) {
-    const offered = game.pieces.filter(({ code }) => !grid.some((cell) => bans(cell, code)));
-    const total = offered.reduce((sum, { weight }) => sum + weight, 0);
-    if (total === 0) {
-        return EMPTY;
-    }
+    const total = game.pieces.reduce((sum, { weight }) => sum + weight, 0);
     let rest = below(stream(seed, `piece${turn}`), total);
-    return offered.find(({ weight }) => (rest -= weight) < 0).code;
+    const piece = game.pieces.find(({ weight }) => (rest -= weight) < 0);
+    return itemOf(piece, grid);
 }
 
 function mergeAt(game, grid, index, swept = []) {
@@ -167,16 +172,14 @@ function mergeAt(game, grid, index, swept = []) {
 }
 
 function wayTo(game, grid, from, to) {
-    const monster = grid[from];
-    const blocked = (i) => i !== to && (sturdyFor(monster, grid[i]) || isMonster(grid[i]));
-    const worth = (i) => (i === to ? 0 : POINTS[grid[i]]);
+    const worth = (i) => (i === to || isDark(grid[i]) ? 0 : Math.max(0, POINTS[grid[i]]));
     const best = new Map([[from, { previous: null, damage: 0 }]]);
     let edge = [from];
-    while (edge.length > 0 && !best.has(to)) {
+    while (!best.has(to)) {
         const next = new Map();
         for (const cell of edge) {
             for (const neighbor of neighborsOf(cell, game.cols, game.rows)) {
-                if (best.has(neighbor) || blocked(neighbor)) {
+                if (best.has(neighbor)) {
                     continue;
                 }
                 const damage = best.get(cell).damage + worth(neighbor);
@@ -188,9 +191,6 @@ function wayTo(game, grid, from, to) {
         next.forEach((way, cell) => best.set(cell, way));
         edge = [...next.keys()];
     }
-    if (!best.has(to)) {
-        return null;
-    }
     const cells = [];
     for (let cell = to; cell !== from; cell = best.get(cell).previous) {
         cells.unshift(cell);
@@ -198,83 +198,32 @@ function wayTo(game, grid, from, to) {
     return { cells, damage: best.get(to).damage };
 }
 
-function zoneOf(game, grid, index) {
-    const monster = grid[index];
-    const zone = new Set([index]);
-    const stack = [index];
-    while (stack.length > 0) {
-        for (const next of neighborsOf(stack.pop(), game.cols, game.rows)) {
-            if (!zone.has(next) && !sturdyFor(monster, grid[next])) {
-                zone.add(next);
-                stack.push(next);
-            }
-        }
-    }
-    return zone;
-}
+const byWay = (a, b) => a.way.cells.length - b.way.cells.length || a.way.damage - b.way.damage;
 
-function walledOff(game, grid, index, drawn) {
-    const distance = (from) =>
-        Math.abs(Math.floor(from / game.cols) - Math.floor(index / game.cols)) +
-        Math.abs((from % game.cols) - (index % game.cols));
-    const walled = drawn
-        .filter(({ from }) => !zoneOf(game, grid, from).has(index))
-        .sort(
-            (a, b) =>
-                b.identical - a.identical || distance(a.from) - distance(b.from) || a.from - b.from,
-        )[0];
-    if (!walled) {
-        return null;
-    }
-    return zoneOf(game, grid, index).size < zoneOf(game, grid, walled.from).size
-        ? index
-        : walled.from;
-}
+const crossedBy = (grid, from, way) =>
+    grid.map((code, i) => ((i === from || way.cells.includes(i)) && !isDark(code) ? EMPTY : code));
 
 function gatherAt(game, grid, index, trips) {
     let result = grid;
     while (isMonster(result[index])) {
         const still = result[index];
-        const drawn = result.flatMap((cell, from) =>
-            from !== index && pairedOf(still, cell) !== EMPTY
-                ? [{ from, identical: cell === still }]
-                : [],
-        );
-        const coming = drawn
-            .flatMap((monster) => {
-                const way = wayTo(game, result, monster.from, index);
-                return way ? [{ ...monster, way }] : [];
-            })
-            .sort(
-                (a, b) =>
-                    b.identical - a.identical ||
-                    a.way.cells.length - b.way.cells.length ||
-                    a.way.damage - b.way.damage ||
-                    a.from - b.from,
-            )[0];
+        const [coming] = result
+            .flatMap((code, from) =>
+                from !== index && pairedOf(still, code) !== EMPTY
+                    ? [{ from, identical: code === still, way: wayTo(game, result, from, index) }]
+                    : [],
+            )
+            .sort((a, b) => b.identical - a.identical || byWay(a, b) || a.from - b.from);
         if (!coming) {
-            const walled = walledOff(game, result, index, drawn);
-            if (walled === null) {
-                break;
-            }
-            const code = result[walled];
-            const after = result.map((cell, i) => (i === walled ? EMPTY : cell));
-            const swept = [{ index: walled, code }];
-            trips.push({ code, from: walled, way: [], before: result, after, swept });
-            result = after;
-            continue;
+            break;
         }
         const { from, way } = coming;
         const code = result[from];
         const merged = pairedOf(still, code);
-        const left = (i) => i === from || way.cells.includes(i);
+        const crossed = crossedBy(result, from, way);
+        crossed[index] = merged;
         const swept = [];
-        const after = mergeAt(
-            game,
-            result.map((cell, i) => (i === index ? merged : left(i) ? EMPTY : cell)),
-            index,
-            swept,
-        );
+        const after = mergeAt(game, crossed, index, swept);
         trips.push({ code, from, way: way.cells, before: result, after, swept });
         result = after;
     }
@@ -298,20 +247,36 @@ function gatherAll(game, grid, trips) {
     return result;
 }
 
+function leaveFrom(game, grid, index, trips) {
+    const [{ way }] = grid
+        .flatMap((code, to) =>
+            code === DARK_CITADEL ? [{ way: wayTo(game, grid, index, to) }] : [],
+        )
+        .sort(byWay);
+    const after = crossedBy(grid, index, way);
+    trips.push({ code: grid[index], from: index, way: way.cells, before: grid, after, swept: [] });
+    return after;
+}
+
 export function playTurn(game, grid, index, piece) {
-    const alone = !grid.some(isMonster);
+    const leaving = isMonster(piece) && grid.includes(DARK_CITADEL);
+    const alone = !leaving && !grid.some(isMonster);
     const grownInto = alone ? grownAlone(piece) : EMPTY;
     const arrived = grownInto || piece;
     const placed = grid.map((cell, i) => (i === index ? arrived : cell));
     const swept = [];
     const trips = [];
     const merged = isMonster(arrived) ? placed : mergeAt(game, placed, index, swept);
-    const final = gatherAll(game, gatherAt(game, merged, index, trips), trips);
+    const settled = (leaving ? leaveFrom : gatherAt)(game, merged, index, trips);
+    const final = gatherAll(game, settled, trips);
     const grown = grownInto ? { index, code: grownInto, from: piece } : null;
     return { placed: trips[0]?.before ?? final, swept, grown, trips, final };
 }
 
 export function replay(game, seed, moves, start = null) {
+    if (moves.length > MAX_TURNS) {
+        return null;
+    }
     let grid = start ? start.grid : startGrid(game, seed);
     let piece = start ? start.piece : pieceAt(game, seed, 0, grid);
     for (const [turn, index] of moves.entries()) {

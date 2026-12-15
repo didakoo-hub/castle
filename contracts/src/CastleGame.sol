@@ -29,7 +29,7 @@ contract CastleGame {
     error MintClosed();
     error WrongFee();
     error SeedClosed();
-    error NotFull();
+    error NotOver();
     error FeeNotSent();
     error AlreadyMinted();
 
@@ -82,8 +82,8 @@ contract CastleGame {
         bytes32 key = _key(msg.sender, cols, day, moves);
         if (_minted[key]) revert AlreadyMinted();
         _minted[key] = true;
-        (uint256 grid, bool full) = CastleRules.replay(cols, cols + 1, seedOf[day], moves);
-        if (!full) revert NotFull();
+        (uint256 grid, bool over) = CastleRules.replay(cols, cols + 1, seedOf[day], moves);
+        if (!over) revert NotOver();
         tokenId = token.mint(msg.sender, grid, cols, day, moves.length);
         emit Minted(tokenId, msg.sender, day);
         (bool sent,) = owner.call{value: msg.value}("");

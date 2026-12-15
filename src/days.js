@@ -14,6 +14,7 @@ const RECEIPT_MS = 180_000;
 const RECEIPT_POLL_MS = 1500;
 
 export const MINT_FEE = BigInt(MINT_POL) * 10n ** 18n;
+const MAX_GAS = 2n ** 25n;
 
 const GAME_ABI = [
     "function DAY_BLOCKS() view returns (uint256)",
@@ -26,7 +27,7 @@ const GAME_ABI = [
     "error MintClosed()",
     "error WrongFee()",
     "error SeedClosed()",
-    "error NotFull()",
+    "error NotOver()",
     "error FeeNotSent()",
     "error AlreadyMinted()",
     "error BadSize()",
@@ -159,7 +160,11 @@ export async function prepareMint(account, cols, day, moves) {
         return { refused: reverted.data?.errorName ?? "Reverted" };
     }
     const data = viem.encodeFunctionData({ abi, functionName: "mint", args });
-    return { transaction: { to: address, data, value: viem.toHex(MINT_FEE) } };
+    const transaction = { to: address, data, value: viem.toHex(MINT_FEE) };
+    const params = [{ from: account, ...transaction }];
+    const needed = BigInt(await client.request({ method: "eth_estimateGas", params }));
+    const padded = (needed * 11n) / 10n;
+    return { transaction: { ...transaction, gas: viem.toHex(padded < MAX_GAS ? padded : MAX_GAS) } };
 }
 
 export async function mintedToken(hash) {

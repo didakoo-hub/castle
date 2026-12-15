@@ -103,7 +103,7 @@ const EMPTY_MARK = {
     name: "Empty cell",
     empty: true,
     rows: markRows(),
-    selected: { id: "empty-mark-selected", name: "Selected empty cell", rows: markRows(OUTLINE_WIDTH) },
+    hovered: { id: "empty-mark-hovered", name: "Empty cell under the mouse", rows: markRows(OUTLINE_WIDTH) },
     cursor: { id: "empty-mark-cursor", name: "Empty cell under the cursor", rows: markRows(CURSOR_WIDTH) },
 };
 
@@ -154,13 +154,13 @@ export const PAGES = [
         sprites: MARKED,
         ...PLAYABLE,
         ...GAME_6X7,
-        saveKey: "towers.game-6x7",
+        saveKey: "castle.game-6x7",
     },
     {
         path: "/5x6",
         sprites: MARKED_SMALL,
         ...PLAYABLE,
         ...GAME_5X6,
-        saveKey: "towers.game-5x6",
+        saveKey: "castle.game-5x6",
     },
 ];

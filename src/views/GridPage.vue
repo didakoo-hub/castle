@@ -30,7 +30,17 @@ import {
     readDays,
     seedOfDay,
 } from "../days.js";
-import { EMPTY, isMonster, pieceAt, playTurn, replay, scoreOf, startGrid } from "../engine.js";
+import {
+    EMPTY,
+    isDark,
+    isMonster,
+    isOver,
+    pieceAt,
+    playTurn,
+    replay,
+    scoreOf,
+    startGrid,
+} from "../engine.js";
 import { COLS, ROWS } from "../grid.js";
 import { PAGES, TITLE_SPRITES } from "../pages.js";
 import { isSeed, randomSeed } from "../seed.js";
@@ -126,9 +136,10 @@ function loadGame() {
 
 function saveOf() {
     if (gameDay.value !== null) {
-        return JSON.stringify({ day: gameDay.value, seed, moves });
+        return JSON.stringify({ day: gameDay.value, seed, moves: moves.value });
     }
-    return JSON.stringify(origin ? { seed, moves, start: origin } : { seed, moves });
+    const played = { seed, moves: moves.value };
+    return JSON.stringify(origin ? { ...played, start: origin } : played);
 }
 
 function saveGame() {
@@ -159,10 +170,10 @@ const roaming = shallowRef(false);
 const busy = shallowRef(false);
 
 let seed = null;
-let moves = [];
 let origin = null;
+const moves = shallowRef([]);
 const cells = shallowRef([]);
-const selected = shallowRef(null);
+const hovered = shallowRef(null);
 const cursor = shallowRef(null);
 const piece = shallowRef(EMPTY);
 const gameDay = shallowRef(null);
@@ -190,16 +201,15 @@ function begin(day, newSeed, days = null) {
     dropMint();
     gameDay.value = day;
     seed = newSeed;
-    moves = [];
+    moves.value = [];
     origin = null;
     cells.value = startGrid(game.value, seed);
-    selected.value = null;
     piece.value = pieceAt(game.value, seed, 0, cells.value);
     if (props.finish) {
         const end = props.finish(game.value, seed, cells.value, piece.value);
         cells.value = end.grid;
         piece.value = end.piece;
-        moves = end.moves;
+        moves.value = end.moves;
     }
     saveGame();
     countFrom(days);
@@ -309,12 +319,12 @@ function loadSaved() {
     generation++;
     preparing.value = false;
     finishMoves(false);
-    ({ seed, moves, origin } = saved);
+    ({ seed, origin } = saved);
+    moves.value = saved.moves;
     gameDay.value = saved.day;
     cells.value = saved.grid;
-    selected.value = null;
     piece.value = saved.piece;
-    if (origin && moves.length === 0) {
+    if (origin && moves.value.length === 0) {
         saveGame();
     }
     endsAt.value = null;
@@ -420,10 +430,9 @@ function adopt({ path, linked, played, days }) {
     finishMoves(false);
     gameDay.value = linked.day;
     seed = linked.seed;
-    moves = linked.moves;
+    moves.value = linked.moves;
     origin = null;
     cells.value = played.grid;
-    selected.value = null;
     piece.value = played.piece;
     saveGame();
     countFrom(days);
@@ -452,7 +461,13 @@ const LINK_PROMPTS = {
     unreachable: "This game link cannot be opened now.",
 };
 const linkQuestion = computed(() => linkPrompt.value && LINK_PROMPTS[linkPrompt.value.kind]);
-const miniSprite = (code, index) => (code === EMPTY ? props.sprites[index] : spriteOf(code));
+function miniSprite(code, index) {
+    if (code !== EMPTY) {
+        return spriteOf(code);
+    }
+    const { linked, played } = linkPrompt.value;
+    return isOver(played.grid, linked.moves.length) ? null : props.sprites[index];
+}
 const linkAnswers = computed(() =>
     linkPrompt.value?.kind === "replace"
         ? [
@@ -511,27 +526,27 @@ watch(
     { immediate: true },
 );
 
-const full = computed(
-    () => props.pieces !== null && (arrival.value ?? cells.value).every((code) => code !== EMPTY),
+const over = computed(
+    () => props.pieces !== null && isOver(arrival.value ?? cells.value, moves.value.length),
 );
 
 let mintCheck = 0;
 async function checkMinted(sameGame = false) {
     const current = ++mintCheck;
-    if (!sameGame || !full.value || gameDay.value === null) {
+    if (!sameGame || !over.value || gameDay.value === null) {
         minted.value = false;
     }
-    if (!full.value || gameDay.value === null) {
+    if (!over.value || gameDay.value === null) {
         return;
     }
     const account = await connectedAccount();
-    const done = account && (await quietly(mintedBy(account, props.cols, gameDay.value, moves)));
+    const done = account && (await quietly(mintedBy(account, props.cols, gameDay.value, moves.value)));
     if (current === mintCheck) {
         minted.value = done === true;
     }
 }
 watch(
-    () => (full.value && !busy.value && gameDay.value !== null ? cells.value : null),
+    () => (over.value && !busy.value && gameDay.value !== null ? cells.value : null),
     () => checkMinted(),
     { immediate: true },
 );
@@ -624,7 +639,7 @@ function endMint(kind, tokenId = null) {
 async function mint() {
     const run = ++mintRun;
     const current = () => run === mintRun;
-    const [cols, day, played] = [props.cols, gameDay.value, moves];
+    const [cols, day, played] = [props.cols, gameDay.value, moves.value];
     let sent = false;
     try {
         mintState.value = { kind: "wallet" };
@@ -740,7 +755,7 @@ function linkOfGame() {
     if (seed === null || origin) {
         return null;
     }
-    const digits = moves.map((cell) => MOVE_DIGITS[cell]).join("");
+    const digits = moves.value.map((cell) => MOVE_DIGITS[cell]).join("");
     const day = gameDay.value ?? seed.slice(2);
     const game = `${linkPath.value.slice(1)}/${day}/${digits}`;
     return new URL(`game/?${game}`, `${location.origin}${location.pathname}`).href;
@@ -857,7 +872,8 @@ const score = computed(() => scoreOf(cells.value));
 const labelLines = computed(() => (props.pieces ? 2 : 0) + (asSaved.value ? 1 : 0));
 
 const isEmpty = (index) => cells.value[index] === EMPTY;
-const canPlace = (index) => piece.value !== EMPTY && !busy.value && isEmpty(index);
+const isOpen = (index) => isEmpty(index) && !over.value;
+const canPlace = (index) => piece.value !== EMPTY && !busy.value && isOpen(index);
 const spriteAt = (index) =>
     isEmpty(index) ? props.sprites[index] : spriteOf(cells.value[index]);
 const shown = (index) => {
@@ -865,11 +881,11 @@ const shown = (index) => {
     if (!isEmpty(index)) {
         return sprite;
     }
-    if (traveling.value) {
+    if (traveling.value || over.value) {
         return null;
     }
-    if (index === selected.value && sprite?.selected) {
-        return sprite.selected;
+    if (index === hovered.value && sprite?.hovered && canPlace(index) && !askingRestart.value) {
+        return sprite.hovered;
     }
     return index === cursor.value && sprite?.cursor ? sprite.cursor : sprite;
 };
@@ -920,7 +936,7 @@ function showTrips(trips, final, swept, grown) {
     arrival.value = final;
     busy.value = true;
     traveling.value = trips.length > 0 || grown !== null;
-    roaming.value = trips.some(({ way }) => way.length > 0);
+    roaming.value = trips.length > 0;
     const vaporize = (time, gone) =>
         Math.max(time, ...gone.map((bit) => crumble(time, bit.index, bit.code, "vaporized")));
     let end = vaporize(0, swept);
@@ -929,25 +945,22 @@ function showTrips(trips, final, swept, grown) {
     }
     let start = 0;
     trips.forEach(({ code, from, way, before, after, swept: tripSwept }, id) => {
-        if (way.length === 0) {
-            timers.push(setTimeout(() => (cells.value = after), start));
-            end = Math.max(end, vaporize(start, tripSwept));
-            start += TRIP_MS;
-            return;
-        }
         const left = before.map((cell, i) => (i === from ? EMPTY : cell));
+        const destroyed = way.slice(0, -1).filter((cell) => !isDark(left[cell]));
         const reached = (step) => {
-            const destroyed = way.slice(0, step + 1);
+            const crossed = way.slice(0, step + 1);
             return step === way.length - 1
                 ? after
-                : left.map((cell, i) => (destroyed.includes(i) ? EMPTY : cell));
+                : left.map((code, i) =>
+                      destroyed.includes(i) && crossed.includes(i) ? EMPTY : code,
+                  );
         };
         const walker = { id, sprite: spriteOf(code), from };
         timers.push(setTimeout(() => leave(walker, left, way), start));
         way.forEach((cell, step) => {
             const time = start + (step + 1) * TRIP_MS;
             timers.push(setTimeout(() => (cells.value = reached(step)), time));
-            if (step < way.length - 1 && left[cell] !== EMPTY) {
+            if (destroyed.includes(cell) && left[cell] !== EMPTY) {
                 end = Math.max(end, crumble(time, cell, left[cell], "destroyed"));
             }
         });
@@ -1009,20 +1022,20 @@ function place(index) {
         index,
         piece.value,
     );
-    selected.value = null;
-    moves = [...moves, index];
-    piece.value = pieceAt(game.value, seed, moves.length, final);
+    moves.value = [...moves.value, index];
+    piece.value = pieceAt(game.value, seed, moves.value.length, final);
     cells.value = placed;
     saveGame();
     showTrips(trips, final, swept, grown);
 }
 
-function choose(index) {
-    if (!canPlace(index)) {
-        selected.value = null;
-    } else if (selected.value !== index) {
-        selected.value = index;
-    } else {
+let pressedWhileAsking = false;
+const onPress = () => (pressedWhileAsking = askingRestart.value);
+onMounted(() => window.addEventListener("pointerdown", onPress, true));
+onBeforeUnmount(() => window.removeEventListener("pointerdown", onPress, true));
+
+function onCellClick(index) {
+    if (canPlace(index) && !pressedWhileAsking) {
         place(index);
     }
 }
@@ -1046,7 +1059,7 @@ function emptyCellFrom(from, step) {
         const aside = step
             ? Math.abs(rows * right) + Math.abs(cols * down)
             : Math.abs(rows) + Math.abs(cols);
-        if (isEmpty(index) && (!step || ahead > 0)) {
+        if (isOpen(index) && (!step || ahead > 0)) {
             candidates.push({ index, aside, ahead });
         }
     }
@@ -1091,7 +1104,7 @@ function emptyCellNear(from, [down, right]) {
     const [y, x] = middleOf(from);
     let best = null;
     for (let index = 0; index < props.cols * props.rows; index++) {
-        if (!isEmpty(index)) {
+        if (!isOpen(index)) {
             continue;
         }
         const [cellY, cellX] = middleOf(cellElements[index].getBoundingClientRect());
@@ -1147,7 +1160,7 @@ function focusTarget(from, step) {
         return cellElements[target];
     }
     const first = mintButton.value ?? mintNoButton.value ?? restartButton.value;
-    if (full.value) {
+    if (over.value) {
         return first;
     }
     const grid = gridElement.value.getBoundingClientRect();
@@ -1199,7 +1212,6 @@ function onKeydown(event) {
     if (target === null) {
         return;
     }
-    selected.value = null;
     target.focus({ focusVisible: true });
     const cell = cellElements.indexOf(target);
     if (cell >= 0) {
@@ -1261,11 +1273,23 @@ function onPointerMove(event) {
         button.focus({ preventScroll: true });
         focusedButton.value = null;
     }
+    const element = event.target.closest(".cell");
+    hovered.value = element && cellElements.indexOf(element);
+    if (
+        element &&
+        canPlace(hovered.value) &&
+        !askingRestart.value &&
+        (element !== document.activeElement || cursor.value !== null)
+    ) {
+        element.focus({ preventScroll: true });
+        cursor.value = null;
+    }
 }
 
 watch([focusedButton, cursor], ([button, cell]) => {
     if (button !== null || cell !== null) {
         pointing.value = false;
+        hovered.value = null;
     }
 });
 
@@ -1276,14 +1300,18 @@ function onCellKey(event, index) {
     }
     if (canPlace(index)) {
         place(index);
-    } else {
-        selected.value = null;
     }
 }
 </script>
 
 <template>
-    <main ref="page" class="page" :class="{ pointing }" @pointermove="onPointerMove">
+    <main
+        ref="page"
+        class="page"
+        :class="{ pointing }"
+        @pointermove="onPointerMove"
+        @pointerleave="hovered = null"
+    >
         <div v-if="start || starting || linkPrompt" class="start">
             <div v-if="linkPrompt?.played && !starting" class="mini-grid" aria-hidden="true">
                 <div v-for="(code, index) in linkPrompt.played.grid" :key="index" class="mini-cell">
@@ -1390,8 +1418,8 @@ function onCellKey(event, index) {
                         </button>
                     </div>
                     <div v-if="pieces" ref="mintLine" class="first-line">
-                        <p class="label" :class="{ unseen: full }">Next item :</p>
-                        <template v-if="full">
+                        <p class="label" :class="{ unseen: over }">Next item :</p>
+                        <template v-if="over">
                             <p v-if="mintState?.kind === 'saved'" class="label mint-line">
                                 Minted #{{ mintState.tokenId }}
                             </p>
@@ -1448,7 +1476,7 @@ function onCellKey(event, index) {
                     </p>
                 </div>
                 <div class="side-cell">
-                    <PixelSprite v-if="piece && !full && !busy" :sprite="spriteOf(piece)" />
+                    <PixelSprite v-if="piece && !over && !busy" :sprite="spriteOf(piece)" />
                 </div>
             </div>
             <div ref="grid" class="grid">
@@ -1460,8 +1488,7 @@ function onCellKey(event, index) {
                     :class="{ placeable: canPlace(cell - 1) }"
                     :role="canPlace(cell - 1) ? 'button' : undefined"
                     :tabindex="pieces ? (canPlace(cell - 1) ? 0 : -1) : undefined"
-                    :aria-pressed="canPlace(cell - 1) ? selected === cell - 1 : undefined"
-                    @click="choose(cell - 1)"
+                    @click="onCellClick(cell - 1)"
                     @focus="onCellFocus($event, cell - 1)"
                     @blur="cursor = null"
                     @keydown.enter="onCellKey($event, cell - 1)"

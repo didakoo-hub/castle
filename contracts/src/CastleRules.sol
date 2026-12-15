@@ -9,6 +9,7 @@ library CastleRules {
     uint8 internal constant MEDIUM_BUSH = 2;
     uint8 internal constant TREE = 3;
     uint8 internal constant SMALL_HOUSE = 4;
+    uint8 internal constant MEDIUM_HOUSE = 5;
     uint8 internal constant SMALL_CASTLE = 7;
     uint8 internal constant TEMPLE = 11;
     uint8 internal constant MONSTER = 12;
@@ -16,6 +17,8 @@ library CastleRules {
     uint8 internal constant GIANT_MONSTER = 14;
     uint8 internal constant DARK_TOWER = 15;
     uint8 internal constant DARK_CITADEL = 16;
+
+    uint256 internal constant MAX_TURNS = 2800;
 
     uint256 private constant NONE = type(uint256).max;
 
@@ -32,8 +35,6 @@ library CastleRules {
         uint256 all;
         uint256 notFirst;
         uint256 notLast;
-        bool big;
-        bool citadel;
         uint256[] edge;
         uint256[] next;
         uint256[] previous;
@@ -46,8 +47,9 @@ library CastleRules {
     function replay(uint256 cols, uint256 rows, bytes32 seed, bytes memory moves)
         internal
         pure
-        returns (uint256 grid, bool full)
+        returns (uint256 grid, bool over)
     {
+        if (moves.length > MAX_TURNS) revert IllegalMove(MAX_TURNS);
         Game memory g = newGame(cols, rows);
         uint32[4] memory seedWords = CastleSeed.prefix(seed);
         setup(g, seedWords);
@@ -58,12 +60,11 @@ library CastleRules {
             if (index >= g.cells || (g.masks[EMPTY] >> index) & 1 == 0) revert IllegalMove(turn);
             playTurn(g, index, pieceAt(g, pieceWords, turn));
         }
-        return (g.grid, g.masks[EMPTY] == 0);
+        return (g.grid, g.masks[EMPTY] == 0 || moves.length == MAX_TURNS);
     }
 
     function newGame(uint256 cols, uint256 rows) internal pure returns (Game memory g) {
-        bool big = cols == 6 && rows == 7;
-        if (!big && !(cols == 5 && rows == 6)) revert BadSize();
+        if (!(cols == 6 && rows == 7) && !(cols == 5 && rows == 6)) revert BadSize();
         uint256 cells = cols * rows;
         g.cols = cols;
         g.cells = cells;
@@ -73,7 +74,6 @@ library CastleRules {
             if (i % cols < cols - 1) g.notLast |= 1 << i;
         }
         g.masks[EMPTY] = g.all;
-        g.big = big;
         g.edge = new uint256[](cells);
         g.next = new uint256[](cells);
         g.previous = new uint256[](cells);
@@ -97,14 +97,19 @@ library CastleRules {
     }
 
     function pieceAt(Game memory g, uint32[4] memory pieceWords, uint256 turn) internal pure returns (uint8) {
-        if (g.citadel) return TREE;
-        uint256 rest = (uint256(pieceDraw(pieceWords, turn)) * 1000) >> 32;
-        uint256 smallBush = g.big ? 640 : 667;
-        if (rest < smallBush) return SMALL_BUSH;
-        rest -= smallBush;
-        if (rest < 220) return MEDIUM_BUSH;
-        rest -= 220;
-        return rest < 110 ? TREE : MONSTER;
+        uint256 roll = (uint256(pieceDraw(pieceWords, turn)) * 1000) >> 32;
+        if (roll >= 990) return MONSTER;
+        uint8 piece = roll < 693
+            ? (roll < 462 ? SMALL_BUSH : roll < 616 ? MEDIUM_BUSH : TREE) + riseOf(g)
+            : roll < 891 ? SMALL_BUSH : roll < 957 ? MEDIUM_BUSH : TREE;
+        return piece < TREE && g.masks[DARK_CITADEL] != 0 ? TREE : piece;
+    }
+
+    function riseOf(Game memory g) internal pure returns (uint8) {
+        for (uint8 best = TEMPLE; best > MEDIUM_HOUSE; best--) {
+            if (g.masks[best] != 0) return best - MEDIUM_HOUSE;
+        }
+        return 0;
     }
 
     function pieceDraw(uint32[4] memory pieceWords, uint256 turn) internal pure returns (uint32 t) {
@@ -140,11 +145,32 @@ library CastleRules {
     }
 
     function playTurn(Game memory g, uint256 index, uint8 piece) internal pure {
-        uint8 arrived = piece == MONSTER && monsters(g) == 0 ? BIG_MONSTER : piece;
+        bool leaving = isMonster(piece) && g.masks[DARK_CITADEL] != 0;
+        uint8 arrived = piece == MONSTER && !leaving && monsters(g) == 0 ? BIG_MONSTER : piece;
         put(g, index, arrived);
-        if (!isMonster(arrived)) mergeAt(g, index);
-        gatherAt(g, index);
+        if (leaving) {
+            leaveFrom(g, index);
+        } else {
+            if (!isMonster(arrived)) mergeAt(g, index);
+            gatherAt(g, index);
+        }
         gatherAll(g);
+    }
+
+    function leaveFrom(Game memory g, uint256 index) internal pure {
+        uint256 shortest = NONE;
+        uint256 least;
+        uint256 crossed;
+        for (uint256 rest = g.masks[DARK_CITADEL]; rest != 0; rest &= rest - 1) {
+            uint256 to = lowest(rest);
+            uint256 length = distance(g, index, to);
+            if (length > shortest) continue;
+            (uint256 damage, uint256 way) = wayTo(g, index, to);
+            if (length < shortest || damage < least) {
+                (shortest, least, crossed) = (length, damage, way);
+            }
+        }
+        empty(g, (crossed | (1 << index)) & ~dark(g));
     }
 
     function mergeAt(Game memory g, uint256 index) internal pure {
@@ -161,7 +187,6 @@ library CastleRules {
                 for (uint8 swept = SMALL_BUSH; swept <= SMALL_CASTLE; swept++) {
                     gone |= g.masks[swept];
                 }
-                g.citadel = true;
             }
             empty(g, gone & ~(1 << index));
             put(g, index, merged);
@@ -172,15 +197,9 @@ library CastleRules {
         while (isMonster(codeAt(g, index))) {
             uint8 still = codeAt(g, index);
             uint256 from = comingTo(g, index, still);
-            if (from == NONE) {
-                uint256 walled = walledOff(g, index, still);
-                if (walled == NONE) break;
-                empty(g, 1 << walled);
-                trips++;
-                continue;
-            }
+            if (from == NONE) break;
             uint8 merged = pairedOf(still, codeAt(g, from));
-            empty(g, (g.way | (1 << from)) & ~(1 << index));
+            empty(g, (g.way | (1 << from)) & ~(dark(g) | (1 << index)));
             put(g, index, merged);
             mergeAt(g, index);
             trips++;
@@ -195,7 +214,6 @@ library CastleRules {
         for (uint256 rest = partners; rest != 0; rest &= rest - 1) {
             uint256 from = lowest(rest);
             uint256 length = distance(g, from, index);
-            if (length == NONE) continue;
             bool identical = codeAt(g, from) == still;
             if (
                 bestLength == NONE || (identical && !bestIdentical)
@@ -232,16 +250,8 @@ library CastleRules {
         }
     }
 
-    function distance(Game memory g, uint256 from, uint256 to) internal pure returns (uint256 length) {
-        uint256 open = (g.all & ~(sturdyFor(g, codeAt(g, from)) | monsters(g))) | (1 << to);
-        uint256 seen = 1 << from;
-        uint256 edge = seen;
-        while ((seen >> to) & 1 == 0) {
-            edge = neighbors(g, edge) & open & ~seen;
-            if (edge == 0) return NONE;
-            seen |= edge;
-            length++;
-        }
+    function distance(Game memory g, uint256 from, uint256 to) internal pure returns (uint256) {
+        return gap(from / g.cols, to / g.cols) + gap(from % g.cols, to % g.cols);
     }
 
     function wayTo(Game memory g, uint256 from, uint256 to)
@@ -257,7 +267,6 @@ library CastleRules {
     }
 
     function search(Game memory g, uint256 from, uint256 to) internal pure {
-        uint256 open = (g.all & ~(sturdyFor(g, codeAt(g, from)) | monsters(g))) | (1 << to);
         uint256 seen = 1 << from;
         g.damage[from] = 0;
         g.edge[0] = from;
@@ -266,7 +275,7 @@ library CastleRules {
             g.level = 0;
             g.nextLength = 0;
             for (uint256 e = 0; e < edgeLength; e++) {
-                reach(g, g.edge[e], open & ~seen);
+                reach(g, g.edge[e], ~seen);
             }
             seen |= g.level;
             (g.edge, g.next) = (g.next, g.edge);
@@ -289,30 +298,6 @@ library CastleRules {
                 g.damage[neighbor] = cost;
             }
         }
-    }
-
-    function walledOff(Game memory g, uint256 index, uint8 still) internal pure returns (uint256 best) {
-        best = NONE;
-        bool bestIdentical;
-        uint256 bestDistance;
-        for (uint256 rest = partnersOf(g, still) & ~(1 << index); rest != 0; rest &= rest - 1) {
-            uint256 from = lowest(rest);
-            if ((zoneOf(g, from) >> index) & 1 == 1) continue;
-            bool identical = codeAt(g, from) == still;
-            uint256 apart = gap(from / g.cols, index / g.cols) + gap(from % g.cols, index % g.cols);
-            if (
-                best == NONE || (identical && !bestIdentical)
-                    || (identical == bestIdentical && apart < bestDistance)
-            ) {
-                (best, bestIdentical, bestDistance) = (from, identical, apart);
-            }
-        }
-        if (best == NONE) return NONE;
-        return size(zoneOf(g, index)) < size(zoneOf(g, best)) ? index : best;
-    }
-
-    function zoneOf(Game memory g, uint256 index) internal pure returns (uint256) {
-        return flood(g, 1 << index, g.all & ~sturdyFor(g, codeAt(g, index)));
     }
 
     function flood(Game memory g, uint256 start, uint256 through) internal pure returns (uint256 region) {
@@ -360,15 +345,12 @@ library CastleRules {
         return g.masks[MONSTER] | g.masks[BIG_MONSTER] | g.masks[GIANT_MONSTER];
     }
 
-    function partnersOf(Game memory g, uint8 still) internal pure returns (uint256) {
-        return g.masks[still] | g.masks[MONSTER] | (still == MONSTER ? monsters(g) : 0);
+    function dark(Game memory g) internal pure returns (uint256) {
+        return g.masks[DARK_TOWER] | g.masks[DARK_CITADEL];
     }
 
-    function sturdyFor(Game memory g, uint8 monster) internal pure returns (uint256 cells) {
-        for (uint8 code = monster - 7; code <= TEMPLE; code++) {
-            cells |= g.masks[code];
-        }
-        cells |= g.masks[DARK_TOWER] | g.masks[DARK_CITADEL];
+    function partnersOf(Game memory g, uint8 still) internal pure returns (uint256) {
+        return g.masks[still] | g.masks[MONSTER] | (still == MONSTER ? monsters(g) : 0);
     }
 
     function isMonster(uint8 code) internal pure returns (bool) {
